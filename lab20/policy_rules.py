@@ -27,5 +27,41 @@ def check_action(db: dict, name: str, arguments: dict) -> list[str]:
             new_item_ids are empty or of different lengths (positions must pair up one-to-one)
     Each rule id appears at most once.
     """
-    # TODO(Block 1.1 – policy rules): encode rules R0-R4 of policy.md
-    raise NotImplementedError("TODO(Block 1.1 – policy rules)")
+    write_tools = {"cancel_pending_order", "modify_pending_order_address",
+                   "return_delivered_order_items", "exchange_delivered_order_items"}
+    if name not in write_tools:
+        return []
+    order = db["orders"].get(arguments.get("order_id"))
+    if order is None:
+        return ["R0"]
+    status = order["status"]
+    if name == "cancel_pending_order":
+        return ["R1"] if status != "pending" or arguments.get("reason") not in ALLOWED_CANCEL_REASONS else []
+    if name == "modify_pending_order_address":
+        return ["R2"] if status != "pending" else []
+    if name == "return_delivered_order_items":
+        if status != "delivered":
+            return ["R3"]
+        pm = arguments.get("payment_method_id")
+        history = order.get("payment_history") or []
+        original = history[0]["payment_method_id"] if history else None
+        user = db["users"].get(order.get("user_id"), {})
+        own_gift = (isinstance(pm, str) and pm.startswith("gift_card_")
+                    and pm in user.get("payment_methods", {}))
+        return [] if (original is not None and pm == original) or own_gift else ["R3"]
+    # exchange_delivered_order_items
+    if status != "delivered":
+        return ["R4"]
+    old, new = arguments.get("item_ids"), arguments.get("new_item_ids")
+    if not isinstance(old, list) or not isinstance(new, list) or not old or len(old) != len(new):
+        return ["R4"]
+    by_id = {it["item_id"]: it for it in order["items"]}
+    for o, n in zip(old, new):
+        item = by_id.get(o)
+        if item is None or n == o:
+            return ["R4"]
+        product = db["products"].get(item["product_id"])
+        variant = product["variants"].get(n) if product else None
+        if variant is None or not variant.get("available"):
+            return ["R4"]
+    return []
